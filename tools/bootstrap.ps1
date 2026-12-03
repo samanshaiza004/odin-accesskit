@@ -55,6 +55,15 @@ function Initialize-AccessKitMsvcEnvironment {
     }
 }
 
+function Replace-AccessKitFileAtomically {
+    param([string]$Source, [string]$Destination)
+    $backup = "$Destination.$([guid]::NewGuid().ToString('N')).bak"
+    try { [IO.File]::Replace($Source, $Destination, $backup) }
+    finally {
+        if ([IO.File]::Exists($backup)) { Remove-Item -LiteralPath $backup -Force }
+    }
+}
+
 function Get-AccessKitDependency {
     param([string]$CacheRoot)
     $version = '0.23.1'
@@ -169,7 +178,7 @@ function Get-AccessKitDependency {
                     if ($currentHash -eq $expectedFileHash) {
                         Remove-Item -LiteralPath $temporary -Force
                     } else {
-                        [IO.File]::Replace($temporary, $destination, $null)
+                        Replace-AccessKitFileAtomically -Source $temporary -Destination $destination
                     }
                 } else {
                     try { [IO.File]::Move($temporary, $destination) }
@@ -179,7 +188,7 @@ function Get-AccessKitDependency {
                         if ($currentHash -eq $expectedFileHash) {
                             Remove-Item -LiteralPath $temporary -Force -ErrorAction SilentlyContinue
                         } else {
-                            [IO.File]::Replace($temporary, $destination, $null)
+                            Replace-AccessKitFileAtomically -Source $temporary -Destination $destination
                         }
                     }
                 }
