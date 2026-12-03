@@ -16,6 +16,7 @@ done
 # current platform library and redistributable notices are expanded.
 accesskit_linker_flags() {
 	version=0.23.1
+	file_manifest="$SCRIPT_DIR/accesskit-c-$version-files.sha256"
 	url="https://github.com/AccessKit/accesskit-c/releases/download/$version/accesskit-c-$version.zip"
 	sha='35b7ca8a6f1e038b5da35e1e9e5a0adaed9bfcf21e1496d29598fbbadcc7043f'
 	cache_root="${ACCESSKIT_CACHE_ROOT:-$REPO_ROOT/.deps/accesskit}"
@@ -69,14 +70,18 @@ accesskit_linker_flags() {
 			return 1
 		fi
 	fi
-	if command -v shasum >/dev/null 2>&1; then
-		actual_sha=$(shasum -a 256 "$archive" | awk '{print $1}') || return 1
-	elif command -v sha256sum >/dev/null 2>&1; then
-		actual_sha=$(sha256sum "$archive" | awk '{print $1}') || return 1
-	else
-		echo 'AccessKit bootstrap requires shasum or sha256sum.' >&2
-		return 127
-	fi
+	sha256_file() {
+		if command -v shasum >/dev/null 2>&1; then
+			shasum -a 256 "$1" | awk '{print $1}'
+		elif command -v sha256sum >/dev/null 2>&1; then
+			sha256sum "$1" | awk '{print $1}'
+		else
+			echo 'AccessKit bootstrap requires shasum or sha256sum.' >&2
+			return 127
+		fi
+	}
+	[ -f "$file_manifest" ] || { echo "AccessKit $version extracted-file manifest is missing: $file_manifest" >&2; return 1; }
+	actual_sha=$(sha256_file "$archive") || return 1
 	if [ "$actual_sha" != "$sha" ]; then
 		echo "AccessKit $version archive SHA-256 mismatch. Expected $sha; got $actual_sha. Cached archive: $archive" >&2
 		return 1
@@ -92,15 +97,13 @@ accesskit_linker_flags() {
 			echo "Verified AccessKit $version archive is missing required entry: $entry" >&2
 			return 1
 		}
-	done
-
-	# Extract each file through a same-directory temporary and atomic rename.
-	# Concurrent cold bootstraps read the same verified immutable ZIP, so they
-	# can safely publish identical entries without a shared mutable staging tree.
-	for relative in "$relative_library" include/accesskit.h LICENSE-APACHE LICENSE-MIT LICENSE.chromium AUTHORS; do
-		[ -f "$distribution/$relative" ] && continue
-		entry="$package_prefix$relative"
+		expected_sha=$(awk -v wanted="$relative" '$2 == wanted { print $1 }' "$file_manifest")
+		[ -n "$expected_sha" ] || { echo "AccessKit $version extracted-file manifest has no hash for: $relative" >&2; return 1; }
 		destination="$distribution/$relative"
+		if [ -f "$destination" ]; then
+			cached_sha=$(sha256_file "$destination") || return 1
+			[ "$cached_sha" = "$expected_sha" ] && continue
+		fi
 		mkdir -p "$(dirname -- "$destination")" || return 1
 		temporary=$(mktemp "$destination.tmp.XXXXXX") || return 1
 		if ! unzip -p "$archive" "$entry" > "$temporary"; then
@@ -108,9 +111,20 @@ accesskit_linker_flags() {
 			echo "AccessKit $version extraction failed for verified entry: $entry" >&2
 			return 1
 		fi
+		extracted_sha=$(sha256_file "$temporary") || { rm -f "$temporary"; return 1; }
+		if [ "$extracted_sha" != "$expected_sha" ]; then
+			rm -f "$temporary"
+			echo "AccessKit $version extracted-file SHA-256 mismatch for $relative. Expected $expected_sha; got $extracted_sha." >&2
+			return 1
+		fi
 		chmod 644 "$temporary" || { rm -f "$temporary"; return 1; }
 		if ! mv -f "$temporary" "$destination"; then
 			rm -f "$temporary"
+			return 1
+		fi
+		published_sha=$(sha256_file "$destination") || return 1
+		if [ "$published_sha" != "$expected_sha" ]; then
+			echo "AccessKit $version published-file SHA-256 mismatch for $relative. Expected $expected_sha; got $published_sha." >&2
 			return 1
 		fi
 	done

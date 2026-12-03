@@ -2,6 +2,9 @@
 
 ## 0.1.0 — 2026-10-30
 
+- Verify selected cached AccessKit libraries, header and notices against
+  per-file SHA-256 pins on every bootstrap; atomically repair corrupted files
+  from the retained verified archive and test repair on each CI target.
 - Extract the independent Odin binding and C ABI contracts from Alicorn.
 - Preserve AccessKit C 0.23.1; verify binary/header downloads with SHA-256.
 - Keep typed owning handles, safe action snapshots and native Windows/macOS adapters.

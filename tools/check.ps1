@@ -4,6 +4,37 @@ $ErrorActionPreference = 'Stop'
 Initialize-AccessKitMsvcEnvironment
 $Root = (Resolve-Path "$PSScriptRoot\..").Path
 $Dependency = Get-AccessKitDependency -CacheRoot $CacheRoot
+$IntegrityCache = Join-Path ([IO.Path]::GetTempPath()) ('odin-accesskit-integrity-' + [guid]::NewGuid().ToString('N'))
+try {
+    [IO.Directory]::CreateDirectory($IntegrityCache) | Out-Null
+    Copy-Item -LiteralPath $Dependency.Archive -Destination (Join-Path $IntegrityCache 'accesskit-c-0.23.1.zip')
+    $IntegrityDependency = Get-AccessKitDependency -CacheRoot $IntegrityCache
+    $Manifest = Join-Path $PSScriptRoot 'accesskit-c-0.23.1-files.sha256'
+    $ManifestRecord = @(Get-Content -LiteralPath $Manifest | Where-Object { $_.EndsWith('  lib/windows/x86_64/msvc/static/accesskit.lib', [StringComparison]::Ordinal) })
+    if ($ManifestRecord.Count -ne 1 -or $ManifestRecord[0] -notmatch '^([0-9a-fA-F]{64})  ') {
+        throw 'AccessKit extracted-file manifest is missing the Windows library hash.'
+    }
+    $ExpectedLibraryHash = $Matches[1].ToLowerInvariant()
+    $LibraryStream = [IO.File]::Open($IntegrityDependency.Library, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+    try {
+        $OriginalByte = $LibraryStream.ReadByte()
+        if ($OriginalByte -lt 0) { throw 'AccessKit library unexpectedly has no bytes.' }
+        $LibraryStream.Position = 0
+        $LibraryStream.WriteByte([byte]($OriginalByte -bxor 0xff))
+        $LibraryStream.Flush($true)
+    } finally { $LibraryStream.Dispose() }
+    $null = Get-AccessKitDependency -CacheRoot $IntegrityCache
+    $ActualLibraryHash = (Get-FileHash -LiteralPath $IntegrityDependency.Library -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($ActualLibraryHash -ne $ExpectedLibraryHash) {
+        throw 'AccessKit extracted-library corruption was not repaired from the verified archive.'
+    }
+    Write-Host 'AccessKit extracted-library corruption repaired from verified archive.'
+} finally {
+    $ResolvedIntegrityCache = [IO.Path]::GetFullPath($IntegrityCache)
+    $TempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
+    if (-not $ResolvedIntegrityCache.StartsWith($TempRoot, [StringComparison]::OrdinalIgnoreCase)) { throw 'Invalid temporary AccessKit integrity cleanup path.' }
+    Remove-Item -LiteralPath $ResolvedIntegrityCache -Recurse -Force
+}
 $Odin = (Get-Command $Odin -CommandType Application -ErrorAction Stop).Source
 $Out = Join-Path $Root 'out'
 New-Item -ItemType Directory -Force $Out | Out-Null

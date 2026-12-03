@@ -58,6 +58,7 @@ function Initialize-AccessKitMsvcEnvironment {
 function Get-AccessKitDependency {
     param([string]$CacheRoot)
     $version = '0.23.1'
+    $fileManifest = Join-Path $PSScriptRoot "accesskit-c-$version-files.sha256"
     $url = "https://github.com/AccessKit/accesskit-c/releases/download/$version/accesskit-c-$version.zip"
     $sha256 = '35b7ca8a6f1e038b5da35e1e9e5a0adaed9bfcf21e1496d29598fbbadcc7043f'
     $repoRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
@@ -114,6 +115,9 @@ function Get-AccessKitDependency {
     if ($actualHash -ne $sha256) {
         throw "AccessKit $version archive SHA-256 mismatch. Expected $sha256; got $actualHash. Cached archive: '$archive'."
     }
+    if (-not [IO.File]::Exists($fileManifest)) {
+        throw "AccessKit $version extracted-file manifest is missing: '$fileManifest'."
+    }
 
     $relativeLibrary = 'lib/windows/x86_64/msvc/static/accesskit.lib'
     $packagePrefix = "accesskit-c-$version/"
@@ -133,9 +137,18 @@ function Get-AccessKitDependency {
             $entry = $zip.GetEntry($entryName)
             if (-not $entry) { throw "Verified AccessKit $version archive is missing required entry: '$entryName'." }
 
+            $manifestRecords = @(Get-Content -LiteralPath $fileManifest | Where-Object { $_.EndsWith("  $relative", [StringComparison]::Ordinal) })
+            if ($manifestRecords.Count -ne 1 -or $manifestRecords[0] -notmatch '^([0-9a-fA-F]{64})  ') {
+                throw "AccessKit $version extracted-file manifest must contain exactly one valid hash for '$relative'."
+            }
+            $expectedFileHash = $Matches[1].ToLowerInvariant()
+
             $relativeWindows = $relative.Replace('/', '\')
             $destination = Join-Path $distribution $relativeWindows
-            if ([IO.File]::Exists($destination)) { continue }
+            if ([IO.File]::Exists($destination)) {
+                $cachedFileHash = (Get-FileHash -LiteralPath $destination -Algorithm SHA256).Hash.ToLowerInvariant()
+                if ($cachedFileHash -eq $expectedFileHash) { continue }
+            }
             $destinationDirectory = Split-Path -Parent $destination
             [IO.Directory]::CreateDirectory($destinationDirectory) | Out-Null
             $temporary = Join-Path $destinationDirectory ('.' + [IO.Path]::GetFileName($destination) + '.' + [guid]::NewGuid().ToString('N') + '.tmp')
@@ -147,15 +160,35 @@ function Get-AccessKitDependency {
                     $target.Dispose()
                     $source.Dispose()
                 }
-                try { [IO.File]::Move($temporary, $destination) }
-                catch {
-                    # A concurrent bootstrap may have atomically published the
-                    # same entry from the same checksum-verified archive.
-                    if (-not [IO.File]::Exists($destination)) { throw }
-                    Remove-Item -LiteralPath $temporary -Force -ErrorAction SilentlyContinue
+                $temporaryHash = (Get-FileHash -LiteralPath $temporary -Algorithm SHA256).Hash.ToLowerInvariant()
+                if ($temporaryHash -ne $expectedFileHash) {
+                    throw "AccessKit $version extracted-file SHA-256 mismatch for '$relative'. Expected $expectedFileHash; got $temporaryHash."
+                }
+                if ([IO.File]::Exists($destination)) {
+                    $currentHash = (Get-FileHash -LiteralPath $destination -Algorithm SHA256).Hash.ToLowerInvariant()
+                    if ($currentHash -eq $expectedFileHash) {
+                        Remove-Item -LiteralPath $temporary -Force
+                    } else {
+                        [IO.File]::Replace($temporary, $destination, $null)
+                    }
+                } else {
+                    try { [IO.File]::Move($temporary, $destination) }
+                    catch {
+                        if (-not [IO.File]::Exists($destination)) { throw }
+                        $currentHash = (Get-FileHash -LiteralPath $destination -Algorithm SHA256).Hash.ToLowerInvariant()
+                        if ($currentHash -eq $expectedFileHash) {
+                            Remove-Item -LiteralPath $temporary -Force -ErrorAction SilentlyContinue
+                        } else {
+                            [IO.File]::Replace($temporary, $destination, $null)
+                        }
+                    }
                 }
             } finally {
                 if ([IO.File]::Exists($temporary)) { Remove-Item -LiteralPath $temporary -Force }
+            }
+            $publishedHash = (Get-FileHash -LiteralPath $destination -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($publishedHash -ne $expectedFileHash) {
+                throw "AccessKit $version published-file SHA-256 mismatch for '$relative'. Expected $expectedFileHash; got $publishedHash."
             }
         }
     } finally { $zip.Dispose() }

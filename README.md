@@ -24,6 +24,10 @@ rebuilds and future target selection, but expands only the current host
 library, the C contract header used by dependency checks, and the upstream
 license and author notices. Platform siblings in the ZIP are not expanded into
 the consumer cache.
+Before reuse, the bootstrap verifies the selected cached files against the
+tracked [per-file SHA-256 manifest](tools/accesskit-c-0.23.1-files.sha256).
+Missing or damaged files are re-extracted from the verified archive through a
+temporary file and atomically replaced.
 
 ## Build and check
 
