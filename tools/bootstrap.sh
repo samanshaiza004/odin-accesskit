@@ -11,7 +11,9 @@ while [ "$#" -gt 0 ]; do
     esac
 done
 
-# Download and verify the pinned upstream binary distribution.
+# Download and verify the pinned upstream binary distribution. The ZIP is
+# intentionally retained for offline builds and other targets. Only the
+# current platform library and redistributable notices are expanded.
 accesskit_linker_flags() {
 	version=0.23.1
 	url="https://github.com/AccessKit/accesskit-c/releases/download/$version/accesskit-c-$version.zip"
@@ -40,10 +42,32 @@ accesskit_linker_flags() {
 	mkdir -p "$cache_root"
 	if [ ! -f "$archive" ]; then
 		command -v curl >/dev/null 2>&1 || { echo 'AccessKit bootstrap requires curl.' >&2; return 127; }
-		curl --fail --location --silent --show-error "$url" -o "$archive" || {
+		download=$(mktemp "$cache_root/.download.XXXXXX") || return 1
+		if ! curl --fail --location --silent --show-error "$url" -o "$download"; then
+			rm -f "$download"
 			echo "AccessKit $version download failed: $url" >&2
 			return 1
-		}
+		fi
+		if command -v shasum >/dev/null 2>&1; then
+			download_sha=$(shasum -a 256 "$download" | awk '{print $1}') || { rm -f "$download"; return 1; }
+		elif command -v sha256sum >/dev/null 2>&1; then
+			download_sha=$(sha256sum "$download" | awk '{print $1}') || { rm -f "$download"; return 1; }
+		else
+			rm -f "$download"
+			echo 'AccessKit bootstrap requires shasum or sha256sum.' >&2
+			return 127
+		fi
+		if [ "$download_sha" != "$sha" ]; then
+			rm -f "$download"
+			echo "AccessKit $version archive SHA-256 mismatch. Expected $sha; got $download_sha. Download: $url" >&2
+			return 1
+		fi
+		# Concurrent bootstraps may publish the same immutable, checksum-verified
+		# archive. Replacing it is safe because both bytes have the pinned digest.
+		if ! mv -f "$download" "$archive"; then
+			rm -f "$download"
+			return 1
+		fi
 	fi
 	if command -v shasum >/dev/null 2>&1; then
 		actual_sha=$(shasum -a 256 "$archive" | awk '{print $1}') || return 1
@@ -58,29 +82,44 @@ accesskit_linker_flags() {
 		return 1
 	fi
 
+	command -v unzip >/dev/null 2>&1 || { echo 'AccessKit bootstrap requires unzip.' >&2; return 127; }
 	relative_library="lib/$platform/$arch/static/libaccesskit.a"
+	package_prefix="accesskit-c-$version/"
+	zip_entries=$(unzip -Z1 "$archive") || { echo "Could not list verified AccessKit archive: $archive" >&2; return 1; }
+	for relative in "$relative_library" include/accesskit.h LICENSE-APACHE LICENSE-MIT LICENSE.chromium AUTHORS; do
+		entry="$package_prefix$relative"
+		printf '%s\n' "$zip_entries" | grep -Fqx "$entry" || {
+			echo "Verified AccessKit $version archive is missing required entry: $entry" >&2
+			return 1
+		}
+	done
+
+	# Extract each file through a same-directory temporary and atomic rename.
+	# Concurrent cold bootstraps read the same verified immutable ZIP, so they
+	# can safely publish identical entries without a shared mutable staging tree.
+	for relative in "$relative_library" include/accesskit.h LICENSE-APACHE LICENSE-MIT LICENSE.chromium AUTHORS; do
+		[ -f "$distribution/$relative" ] && continue
+		entry="$package_prefix$relative"
+		destination="$distribution/$relative"
+		mkdir -p "$(dirname -- "$destination")" || return 1
+		temporary=$(mktemp "$destination.tmp.XXXXXX") || return 1
+		if ! unzip -p "$archive" "$entry" > "$temporary"; then
+			rm -f "$temporary"
+			echo "AccessKit $version extraction failed for verified entry: $entry" >&2
+			return 1
+		fi
+		chmod 644 "$temporary" || { rm -f "$temporary"; return 1; }
+		if ! mv -f "$temporary" "$destination"; then
+			rm -f "$temporary"
+			return 1
+		fi
+	done
 	library="$distribution/$relative_library"
-	if [ ! -f "$library" ]; then
-		if [ -d "$distribution" ]; then
-			echo "AccessKit $version cache exists but required library is missing: $library. Remove only that versioned cache directory and retry." >&2
-			return 1
-		fi
-		command -v unzip >/dev/null 2>&1 || { echo 'AccessKit bootstrap requires unzip.' >&2; return 127; }
-		stage=$(mktemp -d "$cache_root/.extract.XXXXXX") || return 1
-		if ! unzip -q "$archive" -d "$stage"; then
-			rm -r "$stage"
-			echo "AccessKit $version archive extraction failed: $archive" >&2
-			return 1
-		fi
-		staged_distribution="$stage/accesskit-c-$version"
-		if [ ! -f "$staged_distribution/$relative_library" ]; then
-			rm -r "$stage"
-			echo "Verified AccessKit archive does not contain expected $platform $arch static library: $relative_library" >&2
-			return 1
-		fi
-		mv "$staged_distribution" "$distribution"
-		rm -r "$stage"
-	fi
+	[ -f "$library" ] || { echo "AccessKit $version library was not published: $library" >&2; return 1; }
+	[ -f "$distribution/include/accesskit.h" ] || { echo "AccessKit $version C contract header was not published: $distribution/include/accesskit.h" >&2; return 1; }
+	for notice in LICENSE-APACHE LICENSE-MIT LICENSE.chromium AUTHORS; do
+		[ -f "$distribution/$notice" ] || { echo "AccessKit $version notice was not published: $distribution/$notice" >&2; return 1; }
+	done
 	library_directory="$distribution/lib/$platform/$arch/static"
     if [ "$MODE" = directory ]; then
         printf '%s\n' "$library_directory"

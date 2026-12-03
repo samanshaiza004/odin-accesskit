@@ -19,6 +19,12 @@ Binding v0.1.0 targets **AccessKit C 0.23.1**. The upstream library and header
 are downloaded together and verified with SHA-256. Rust is not required to
 consume the prebuilt static libraries. Odin's API remains experimental.
 
+The bootstrap retains the full checksum-verified release ZIP for offline
+rebuilds and future target selection, but expands only the current host
+library, the C contract header used by dependency checks, and the upstream
+license and author notices. Platform siblings in the ZIP are not expanded into
+the consumer cache.
+
 ## Build and check
 
 Use an Odin installation on PATH. Windows additionally needs MSVC C++ build

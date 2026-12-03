@@ -115,30 +115,57 @@ function Get-AccessKitDependency {
         throw "AccessKit $version archive SHA-256 mismatch. Expected $sha256; got $actualHash. Cached archive: '$archive'."
     }
 
-    $relativeLibrary = 'lib\windows\x86_64\msvc\static\accesskit.lib'
-    $library = Join-Path $distribution $relativeLibrary
-    if (-not [IO.File]::Exists($library)) {
-        if ([IO.Directory]::Exists($distribution)) {
-            if (-not [IO.File]::Exists($library)) {
-                throw "AccessKit $version cache exists but the required library is missing: '$library'. Remove only that versioned cache directory and retry."
-            }
-        } else {
-            $stage = Join-Path $cacheRoot ('.extract-' + [guid]::NewGuid().ToString('N'))
+    $relativeLibrary = 'lib/windows/x86_64/msvc/static/accesskit.lib'
+    $packagePrefix = "accesskit-c-$version/"
+    $relativeEntries = @(
+        $relativeLibrary,
+        'include/accesskit.h',
+        'LICENSE-APACHE',
+        'LICENSE-MIT',
+        'LICENSE.chromium',
+        'AUTHORS'
+    )
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $zip = [IO.Compression.ZipFile]::OpenRead($archive)
+    try {
+        foreach ($relative in $relativeEntries) {
+            $entryName = $packagePrefix + $relative
+            $entry = $zip.GetEntry($entryName)
+            if (-not $entry) { throw "Verified AccessKit $version archive is missing required entry: '$entryName'." }
+
+            $relativeWindows = $relative.Replace('/', '\')
+            $destination = Join-Path $distribution $relativeWindows
+            if ([IO.File]::Exists($destination)) { continue }
+            $destinationDirectory = Split-Path -Parent $destination
+            [IO.Directory]::CreateDirectory($destinationDirectory) | Out-Null
+            $temporary = Join-Path $destinationDirectory ('.' + [IO.Path]::GetFileName($destination) + '.' + [guid]::NewGuid().ToString('N') + '.tmp')
             try {
-                Expand-Archive -LiteralPath $archive -DestinationPath $stage
-                $stagedDistribution = Join-Path $stage "accesskit-c-$version"
-                $stagedLibrary = Join-Path $stagedDistribution $relativeLibrary
-                if (-not [IO.File]::Exists($stagedLibrary)) {
-                    throw "Verified AccessKit archive does not contain the expected Windows x86_64 MSVC static library: '$relativeLibrary'."
+                $source = $entry.Open()
+                $target = [IO.File]::Open($temporary, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
+                try { $source.CopyTo($target) }
+                finally {
+                    $target.Dispose()
+                    $source.Dispose()
                 }
-                try { [IO.Directory]::Move($stagedDistribution, $distribution) }
+                try { [IO.File]::Move($temporary, $destination) }
                 catch {
-                    if (-not [IO.File]::Exists($library)) { throw }
+                    # A concurrent bootstrap may have atomically published the
+                    # same entry from the same checksum-verified archive.
+                    if (-not [IO.File]::Exists($destination)) { throw }
+                    Remove-Item -LiteralPath $temporary -Force -ErrorAction SilentlyContinue
                 }
             } finally {
-                if ([IO.Directory]::Exists($stage)) { Remove-Item -LiteralPath $stage -Recurse -Force }
+                if ([IO.File]::Exists($temporary)) { Remove-Item -LiteralPath $temporary -Force }
             }
         }
+    } finally { $zip.Dispose() }
+
+    $library = Join-Path $distribution ($relativeLibrary.Replace('/', '\'))
+    if (-not [IO.File]::Exists($library)) { throw "AccessKit $version library was not published: '$library'." }
+    if (-not [IO.File]::Exists((Join-Path $distribution 'include\accesskit.h'))) { throw "AccessKit $version C contract header was not published: '$distribution\include\accesskit.h'." }
+    foreach ($notice in @('LICENSE-APACHE', 'LICENSE-MIT', 'LICENSE.chromium', 'AUTHORS')) {
+        $noticePath = Join-Path $distribution $notice
+        if (-not [IO.File]::Exists($noticePath)) { throw "AccessKit $version notice was not published: '$noticePath'." }
     }
 
     $libraryDirectory = Join-Path $distribution 'lib\windows\x86_64\msvc\static'
