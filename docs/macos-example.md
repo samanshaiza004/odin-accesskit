@@ -24,6 +24,10 @@ ACCESSKIT_CACHE_ROOT=/absolute/path/to/accesskit-cache \
 sh tools/run_macos.sh --smoke
 ```
 
+`--shared` links the release's `libaccesskit.dylib` with
+`-define:ACCESSKIT_SHARED=true` instead, builds into `examples/macos/build/shared/`,
+and checks that the executable loads `@rpath/libaccesskit.dylib`.
+
 `ODIN` is an executable path. `ACCESSKIT_CACHE_ROOT` is passed through the
 environment to bootstrap and can reuse the parent's dependency cache. Artifacts
 go to `examples/macos/build/`, ignored in its entirety by the example's own

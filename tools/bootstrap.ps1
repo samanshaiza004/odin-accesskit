@@ -1,4 +1,4 @@
-param([string]$CacheRoot)
+param([string]$CacheRoot, [ValidateSet('Static', 'Shared')][string]$Linkage = 'Static')
 $ErrorActionPreference = 'Stop'
 function Initialize-AccessKitMsvcEnvironment {
     if ($env:INCLUDE -and $env:LIB -and $env:VSCMD_VER) { return }
@@ -64,8 +64,12 @@ function Replace-AccessKitFileAtomically {
     }
 }
 
+# Returns the verified AccessKit C dependency. Static (the default) links
+# accesskit.lib into the executable. Shared links the DLL import library and
+# reports RuntimeLibrary, the accesskit.dll that must ship beside the
+# executable; its CompilerArguments also pass -define:ACCESSKIT_SHARED=true.
 function Get-AccessKitDependency {
-    param([string]$CacheRoot)
+    param([string]$CacheRoot, [ValidateSet('Static', 'Shared')][string]$Linkage = 'Static')
     $version = '0.23.1'
     $fileManifest = Join-Path $PSScriptRoot "accesskit-c-$version-files.sha256"
     $url = "https://github.com/AccessKit/accesskit-c/releases/download/$version/accesskit-c-$version.zip"
@@ -128,10 +132,13 @@ function Get-AccessKitDependency {
         throw "AccessKit $version extracted-file manifest is missing: '$fileManifest'."
     }
 
-    $relativeLibrary = 'lib/windows/x86_64/msvc/static/accesskit.lib'
+    $linkageDirectory = $Linkage.ToLowerInvariant()
+    $relativeLibrary = "lib/windows/x86_64/msvc/$linkageDirectory/accesskit.lib"
+    $relativeRuntime = if ($Linkage -eq 'Shared') { 'lib/windows/x86_64/msvc/shared/accesskit.dll' } else { $null }
     $packagePrefix = "accesskit-c-$version/"
     $relativeEntries = @(
         $relativeLibrary,
+        $relativeRuntime,
         'include/accesskit.h',
         'LICENSE-APACHE',
         'LICENSE-MIT',
@@ -142,6 +149,7 @@ function Get-AccessKitDependency {
     $zip = [IO.Compression.ZipFile]::OpenRead($archive)
     try {
         foreach ($relative in $relativeEntries) {
+            if (-not $relative) { continue }
             $entryName = $packagePrefix + $relative
             $entry = $zip.GetEntry($entryName)
             if (-not $entry) { throw "Verified AccessKit $version archive is missing required entry: '$entryName'." }
@@ -210,12 +218,22 @@ function Get-AccessKitDependency {
         if (-not [IO.File]::Exists($noticePath)) { throw "AccessKit $version notice was not published: '$noticePath'." }
     }
 
-    $libraryDirectory = Join-Path $distribution 'lib\windows\x86_64\msvc\static'
-    $linkerFlags = 'bcrypt.lib ntdll.lib propsys.lib runtimeobject.lib uiautomationcore.lib userenv.lib ws2_32.lib'
+    $libraryDirectory = Join-Path $distribution "lib\windows\x86_64\msvc\$linkageDirectory"
+    if ($Linkage -eq 'Shared') {
+        $runtimeLibrary = Join-Path $distribution ($relativeRuntime.Replace('/', '\'))
+        if (-not [IO.File]::Exists($runtimeLibrary)) { throw "AccessKit $version runtime library was not published: '$runtimeLibrary'." }
+        # accesskit.dll resolves its own system imports.
+        $linkerFlags = ''
+        $compilerArguments = @("-collection:accesskit_c=$libraryDirectory", '-define:ACCESSKIT_SHARED=true')
+    } else {
+        $runtimeLibrary = $null
+        $linkerFlags = 'bcrypt.lib ntdll.lib propsys.lib runtimeobject.lib uiautomationcore.lib userenv.lib ws2_32.lib'
+        $compilerArguments = @("-collection:accesskit_c=$libraryDirectory", "-extra-linker-flags:$linkerFlags")
+    }
     return [pscustomobject]@{
-        Root=$distribution; Archive=$archive; Library=$library; LibraryDirectory=$libraryDirectory; LinkerFlags=$linkerFlags
-        CompilerArguments=@("-collection:accesskit_c=$libraryDirectory", "-extra-linker-flags:$linkerFlags")
+        Root=$distribution; Archive=$archive; Linkage=$Linkage; Library=$library; RuntimeLibrary=$runtimeLibrary
+        LibraryDirectory=$libraryDirectory; LinkerFlags=$linkerFlags; CompilerArguments=$compilerArguments
     }
 }
 
-if ($MyInvocation.InvocationName -ne '.') { Get-AccessKitDependency -CacheRoot $CacheRoot }
+if ($MyInvocation.InvocationName -ne '.') { Get-AccessKitDependency -CacheRoot $CacheRoot -Linkage $Linkage }

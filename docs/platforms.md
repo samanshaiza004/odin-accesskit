@@ -23,8 +23,9 @@ coordinates; the host must follow its adapter coordinate contract and keep
 bounds consistent when display scale changes.
 
 macOS `macos_add_focus_forwarder_to_window_class` installs permanent methods
-on an NSWindow subclass. AccessKit must remain loaded for the process lifetime;
-the bootstrap's static linkage provides that lifetime. Native adapters own
+on an NSWindow subclass. AccessKit must remain loaded for the process lifetime.
+Static linkage provides that lifetime, as does linking the shared dylib at
+build time with `ACCESSKIT_SHARED`; do not load it with `dlopen` and unload it. Native adapters own
 neither your windows nor application state. Inactive adapters can return nil
 event queues; non-nil queues must be raised exactly once.
 
@@ -32,3 +33,9 @@ The bootstrap retrieves matching libraries and headers from AccessKit C
 0.23.1, verifies SHA-256, and needs no Rust installation. Source builds are
 possible using [upstream's instructions](https://github.com/AccessKit/accesskit-c/tree/0.23.1);
 keep the same version, target architecture and linkage contract.
+
+Static linkage is the default on every target. Windows and macOS can link the
+release's shared library with `-define:ACCESSKIT_SHARED=true`; see the
+[README](../README.md#shared-linkage). The shared Windows build loads
+`accesskit.dll` from beside the executable, and the macOS build loads
+`@rpath/libaccesskit.dylib`. Linux x64 rejects the define at compile time.

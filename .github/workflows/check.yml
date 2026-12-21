@@ -30,10 +30,10 @@ jobs:
         with:
           path: .deps/accesskit
           key: accesskit-c-0.23.1-${{ runner.os }}-${{ runner.arch }}
-      - name: Windows binding, ABI and native smoke
+      - name: Windows binding, ABI and native smoke (static and shared)
         if: runner.os == 'Windows'
         shell: pwsh
         run: ./tools/check.ps1
-      - name: Unix binding, ABI and external consumer
+      - name: Unix binding, ABI and external consumer (macOS static and shared)
         if: runner.os != 'Windows'
         run: sh tools/check.sh

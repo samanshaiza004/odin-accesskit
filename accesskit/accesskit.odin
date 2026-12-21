@@ -7,9 +7,20 @@ import "core:strings"
 // Odin bindings for AccessKit C. Native windows and application state belong
 // to the caller. Owning wrappers must not be copied.
 
+// Static linking is the default. Build with -define:ACCESSKIT_SHARED=true and
+// point accesskit_c at the release's shared directory to link the shared
+// library instead. On Windows the static library and the DLL import library
+// share a name, so the accesskit_c directory alone selects the linkage.
+ACCESSKIT_SHARED :: #config(ACCESSKIT_SHARED, false)
+
 when ODIN_OS == .Windows {
 	foreign import accesskit "accesskit_c:accesskit.lib"
+} else when ODIN_OS == .Darwin && ACCESSKIT_SHARED {
+	foreign import accesskit "accesskit_c:libaccesskit.dylib"
 } else {
+	// The Linux release library has no SONAME, so linking it by path would
+	// record the build machine's absolute path in every executable.
+	#assert(!ACCESSKIT_SHARED, "ACCESSKIT_SHARED is supported on Windows and macOS only")
 	foreign import accesskit "accesskit_c:libaccesskit.a"
 }
 

@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- Add opt-in shared linkage. `-define:ACCESSKIT_SHARED=true` imports
+  `libaccesskit.dylib` on macOS; on Windows the shared directory's
+  `accesskit.lib` import library selects `accesskit.dll`. Static linkage
+  stays the default, and Linux rejects the define at compile time.
+- `bootstrap.sh --shared [--library-directory | --runtime-library]` and
+  `bootstrap.ps1 -Linkage Shared` extract and verify the shared release files.
+- Checks run the binding tests, external consumer and native smoke with both
+  linkages on Windows and macOS, and require shared builds to fail to start
+  until the shared library is beside them or on their rpath.
+- `check.ps1` uses the first `odin` on PATH when several are installed.
+
 ## 0.1.0 — 2026-10-30
 
 - Verify selected cached AccessKit libraries, header and notices against

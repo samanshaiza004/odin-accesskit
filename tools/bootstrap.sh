@@ -3,13 +3,30 @@ set -eu
 SCRIPT_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)
 REPO_ROOT=$(CDPATH='' cd -- "$SCRIPT_DIR/.." && pwd -P)
 MODE=linker
+LINKAGE=static
+usage() {
+    echo 'Usage: bootstrap.sh [--cache-root DIRECTORY] [--shared] [--library-directory | --runtime-library]' >&2
+}
 while [ "$#" -gt 0 ]; do
     case "$1" in
-        --cache-root) ACCESSKIT_CACHE_ROOT=$2; shift 2 ;;
+        --cache-root) [ "$#" -ge 2 ] || { usage; exit 2; }; ACCESSKIT_CACHE_ROOT=$2; shift 2 ;;
+        --shared) LINKAGE=shared; shift ;;
         --library-directory) MODE=directory; shift ;;
-        *) echo 'Usage: bootstrap.sh [--cache-root DIRECTORY] [--library-directory]' >&2; exit 2 ;;
+        --runtime-library) MODE=runtime; shift ;;
+        *) usage; exit 2 ;;
     esac
 done
+if [ "$MODE" = runtime ] && [ "$LINKAGE" != shared ]; then
+    echo '--runtime-library requires --shared: the static library has no runtime file.' >&2
+    exit 2
+fi
+
+# Output by mode:
+#   default              linker flags for -extra-linker-flags
+#   --library-directory  the directory for -collection:accesskit_c
+#   --runtime-library    (with --shared) the shared library to ship beside the app
+# --shared selects the release's shared library (macOS only in this helper).
+# Shared consumers also build with -define:ACCESSKIT_SHARED=true.
 
 # Download and verify the pinned upstream binary distribution. The ZIP is
 # intentionally retained for offline builds and other targets. Only the
@@ -40,6 +57,10 @@ accesskit_linker_flags() {
 			;;
 		*) echo "AccessKit $version static bootstrap does not support this OS in this helper (got $(uname -s))." >&2; return 1 ;;
 	esac
+	if [ "$LINKAGE" = shared ] && [ "$platform" != macos ]; then
+		echo "AccessKit $version shared linkage is supported on macOS and Windows only (got $(uname -s))." >&2
+		return 1
+	fi
 	mkdir -p "$cache_root"
 	if [ ! -f "$archive" ]; then
 		command -v curl >/dev/null 2>&1 || { echo 'AccessKit bootstrap requires curl.' >&2; return 127; }
@@ -88,7 +109,11 @@ accesskit_linker_flags() {
 	fi
 
 	command -v unzip >/dev/null 2>&1 || { echo 'AccessKit bootstrap requires unzip.' >&2; return 127; }
-	relative_library="lib/$platform/$arch/static/libaccesskit.a"
+	if [ "$LINKAGE" = shared ]; then
+		relative_library="lib/$platform/$arch/shared/libaccesskit.dylib"
+	else
+		relative_library="lib/$platform/$arch/static/libaccesskit.a"
+	fi
 	package_prefix="accesskit-c-$version/"
 	zip_entries=$(unzip -Z1 "$archive") || { echo "Could not list verified AccessKit archive: $archive" >&2; return 1; }
 	for relative in "$relative_library" include/accesskit.h LICENSE-APACHE LICENSE-MIT LICENSE.chromium AUTHORS; do
@@ -134,9 +159,16 @@ accesskit_linker_flags() {
 	for notice in LICENSE-APACHE LICENSE-MIT LICENSE.chromium AUTHORS; do
 		[ -f "$distribution/$notice" ] || { echo "AccessKit $version notice was not published: $distribution/$notice" >&2; return 1; }
 	done
-	library_directory="$distribution/lib/$platform/$arch/static"
+	library_directory="$distribution/lib/$platform/$arch/$LINKAGE"
     if [ "$MODE" = directory ]; then
         printf '%s\n' "$library_directory"
+    elif [ "$MODE" = runtime ]; then
+        printf '%s\n' "$library"
+    elif [ "$LINKAGE" = shared ]; then
+        # The dylib's install name is @rpath/libaccesskit.dylib and it loads
+        # its own frameworks. This rpath finds it in the cache for development
+        # builds; packaged apps set their own rpath and bundle the dylib.
+        printf '%s\n' "-Wl,-rpath,\"$library_directory\""
     elif [ "$platform" = linux ]; then
         printf '%s\n' '-ldl -lpthread -lm'
     else

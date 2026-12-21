@@ -81,8 +81,40 @@ libdir=$(sh "$binding/tools/bootstrap.sh" --library-directory)
 odin build /path/to/app "-collection:accesskit=$binding" "-collection:accesskit_c=$libdir" "-extra-linker-flags:$flags"
 ```
 
+### Shared linkage
+
+Static linking is the default. On Windows and macOS, a consumer can link
+AccessKit's shared library instead by building with
+`-define:ACCESSKIT_SHARED=true` and the shared library directory from the
+bootstrap. This avoids duplicate Rust runtime symbols when the application
+also links another static Rust library.
+
+```powershell
+$native = & "$binding\tools\bootstrap.ps1" -Linkage Shared
+odin build C:\path\to\app "-collection:accesskit=$binding" @($native.CompilerArguments)
+Copy-Item $native.RuntimeLibrary C:\path\to\app-output   # accesskit.dll beside the .exe
+```
+
+```sh
+flags=$(sh "$binding/tools/bootstrap.sh" --shared)
+libdir=$(sh "$binding/tools/bootstrap.sh" --shared --library-directory)
+odin build /path/to/app -define:ACCESSKIT_SHARED=true "-collection:accesskit=$binding" "-collection:accesskit_c=$libdir" "-extra-linker-flags:$flags"
+```
+
+The shared Windows `CompilerArguments` already include the define. The DLL
+import library has the same name as the static library, so on Windows the
+`accesskit_c` directory selects the linkage. The macOS dylib's install name is
+`@rpath/libaccesskit.dylib`; the bootstrap's shared linker flags add an rpath
+to the cache directory, which suits development builds only. A distributed app
+bundles the file printed by `bootstrap.sh --shared --runtime-library` and sets
+its own rpath, for example `-Wl,-rpath,@executable_path/../Frameworks`. Linux
+has no shared mode: the release's `.so` has no SONAME, so
+`ACCESSKIT_SHARED=true` is a compile-time error there.
+
 `tools/check` builds the [minimal tree](examples/minimal_tree/main.odin) from
-a temporary directory outside the repository. Native examples demonstrate
+a temporary directory outside the repository, once with each linkage on
+Windows and macOS. Shared builds must fail to start until the shared library
+is beside them or on their rpath, which shows it is found at load time. Native examples demonstrate
 activation, update submission, action callbacks, focus and destruction without
 Alicorn or SDL. Automated smoke is not a screen-reader compatibility claim.
 See the [extraction validation record](docs/validation.md) for completed and
