@@ -2,6 +2,7 @@ package accesskit
 
 import "core:c"
 import "core:c/libc"
+import "core:mem"
 import "core:testing"
 import "core:strings"
 
@@ -212,6 +213,60 @@ test_action_request_borrow_and_copy_preserves_text_after_source_changes :: proc(
 	defer owned_action_request_destroy(&owned)
 	text_bytes[0] = 'X'
 	testing.expect(t, owned.text_value == "set value", "owned snapshot must not alias the C payload")
+}
+
+failing_allocator_proc :: proc(
+	allocator_data: rawptr,
+	mode: mem.Allocator_Mode,
+	size, alignment: int,
+	old_memory: rawptr,
+	old_size: int,
+	location := #caller_location,
+) -> ([]byte, mem.Allocator_Error) {
+	calls := cast(^int)allocator_data
+	calls^ += 1
+	#partial switch mode {
+	case .Free, .Free_All: return nil, nil
+	}
+	return nil, .Out_Of_Memory
+}
+
+@(test)
+test_failed_action_request_copy_retains_no_borrowed_pointer :: proc(t: ^testing.T) {
+	text_bytes := [6]u8{'v', 'a', 'l', 'u', 'e', 0}
+	payload := Action_Data_ABI{tag = 1}
+	payload.value[0] = u64(uintptr(rawptr(&text_bytes[0])))
+	payload.value[1] = 0x5a5a
+	abi_request := Action_Request_ABI{
+		action = u8(ACTION_SET_VALUE),
+		target_node = u64(Node_ID(42)),
+		data = Optional_Action_Data_ABI{has_value = true, value = payload},
+	}
+	request := Action_Request{raw = rawptr(&abi_request)}
+	view, view_ok := action_request_borrow(&request)
+	testing.expect(t, view_ok && view.text_value != nil)
+
+	calls := 0
+	failing := mem.Allocator{procedure = failing_allocator_proc, data = &calls}
+	owned, copy_ok := action_request_copy(view, failing)
+	testing.expect(t, !copy_ok, "a failed text allocation must report failure")
+	testing.expect(t, calls > 0, "the copy must have tried the failing allocator")
+	testing.expect(t, owned.payload.value == [4]u64{}, "a failed snapshot must not carry the borrowed text pointer")
+	testing.expect(t, owned.text_value == "" && !owned.has_data, "a failed snapshot must be empty")
+	testing.expect(t, owned.allocator.procedure == failing.procedure, "a failed snapshot keeps its allocator for destruction")
+
+	// Destroying a failed snapshot, repeatedly, must free nothing and stay safe.
+	calls = 0
+	owned_action_request_destroy(&owned)
+	owned_action_request_destroy(&owned)
+	testing.expect(t, calls == 0, "destroying an empty snapshot must not free")
+
+	// The same view still copies with a working allocator, and the copy keeps
+	// every payload word except the borrowed pointer.
+	copied, copied_ok := action_request_copy(view, context.allocator)
+	defer owned_action_request_destroy(&copied)
+	testing.expect(t, copied_ok && copied.text_value == "value")
+	testing.expect(t, copied.payload.value[0] == 0 && copied.payload.value[1] == 0x5a5a)
 }
 
 @(test)

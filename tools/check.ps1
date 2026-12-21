@@ -1,4 +1,4 @@
-param([string]$Odin = 'odin', [switch]$SkipNativeExample, [string]$CacheRoot)
+param([string]$Odin = 'odin', [switch]$SkipNativeExample, [string]$CacheRoot, [ValidateRange(1, 100)][int]$UiaRuns = 3)
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\bootstrap.ps1" -CacheRoot $CacheRoot
 Initialize-AccessKitMsvcEnvironment
@@ -99,8 +99,12 @@ function Test-AccessKitNativeExample {
     Assert-AccessKitImport $Example ($Dependency.Linkage -eq 'Shared')
     & $Example --smoke
     if ($LASTEXITCODE) { throw "$($Dependency.Linkage) native example smoke failed" }
-    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Root 'examples\windows\verify-uia.ps1') -Executable $Example
-    if ($LASTEXITCODE) { throw "$($Dependency.Linkage) native UIA contract failed" }
+    # UIA verification launches the example afresh each run; repeating it
+    # catches intermittent failures that one run can miss.
+    for ($Run = 1; $Run -le $UiaRuns; $Run++) {
+        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Root 'examples\windows\verify-uia.ps1') -Executable $Example
+        if ($LASTEXITCODE) { throw "$($Dependency.Linkage) native UIA contract failed on run $Run of $UiaRuns" }
+    }
 }
 
 Push-Location $Root

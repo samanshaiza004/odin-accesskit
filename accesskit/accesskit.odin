@@ -432,29 +432,36 @@ action_request_borrow :: proc(request: ^Action_Request) -> (view: Borrowed_Actio
 
 // action_request_copy creates an independently owned snapshot of the borrowed
 // request. Its text payload is copied with allocator and may outlive the C
-// request. Destroy the result with owned_action_request_destroy.
+// request. Destroy the result with owned_action_request_destroy. If the copy
+// fails, ok is false and owned is an empty snapshot that is safe to destroy.
 action_request_copy :: proc(
 	view: Borrowed_Action_Request,
 	allocator: mem.Allocator = context.allocator,
 ) -> (owned: Owned_Action_Request, ok: bool) {
+	// The text pointer in a value payload is borrowed from the C request. Clear
+	// it before anything can fail so no snapshot ever carries it; the copied
+	// text is in text_value and the other payload bytes stay intact.
+	payload := view.payload
+	text_value: string
+	if view.has_data && view.data_tag == ACTION_DATA_VALUE {
+		payload.value[0] = 0
+		if view.text_value != nil {
+			err: mem.Allocator_Error
+			text_value, err = strings.clone_from_cstring(view.text_value, allocator)
+			if err != nil { return Owned_Action_Request{allocator = allocator}, false }
+		}
+	}
 	owned = Owned_Action_Request{
 		action = view.action,
 		target_tree = view.target_tree,
 		target_node = view.target_node,
 		has_data = view.has_data,
 		data_tag = view.data_tag,
-		payload = view.payload,
+		payload = payload,
 		custom_action = view.custom_action,
+		text_value = text_value,
 		numeric_value = view.numeric_value,
 		allocator = allocator,
-	}
-	if view.has_data && view.data_tag == ACTION_DATA_VALUE && view.text_value != nil {
-		text_copy, err := strings.clone_from_cstring(view.text_value, allocator)
-		if err != nil { return owned, false }
-		owned.text_value = text_copy
-		// Do not preserve a borrowed pointer inside the owned snapshot. The
-		// safe text copy is in text_value; other payload bytes remain intact.
-		owned.payload.value[0] = 0
 	}
 	return owned, true
 }

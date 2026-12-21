@@ -12,6 +12,13 @@
   linkages on Windows and macOS, and require shared builds to fail to start
   until the shared library is beside them or on their rpath.
 - `check.ps1` uses the first `odin` on PATH when several are installed.
+- Fix `action_request_copy` leaving the borrowed C text pointer in a failed
+  snapshot's payload. A failed copy now returns an empty snapshot that is safe
+  to destroy; a failing-allocator test covers it.
+- `verify-uia.ps1` selects the example's window by process and window class
+  instead of the process's first top-level window, which could be a console
+  or IME window. On timeout it lists the process's windows. `check.ps1` runs
+  it three times per linkage (`-UiaRuns`).
 
 ## 0.1.0 — 2026-10-30
 

@@ -1,6 +1,8 @@
 param(
     [Parameter(Mandatory = $true)]
-    [string]$Executable
+    [string]$Executable,
+    # The example registers this class in main_windows.odin (CLASS_NAME).
+    [string]$WindowClass = 'OdinAccessKitNativeExample'
 )
 
 # Run in Windows PowerShell 5.1 (UIAutomationClient is part of .NET Framework).
@@ -10,22 +12,47 @@ Add-Type -AssemblyName UIAutomationTypes
 Add-Type @'
 using System;
 using System.Runtime.InteropServices;
+using System.Collections.Generic;
+using System.Text;
 public static class AccessKitExampleTestNative {
     private delegate bool EnumWindowProc(IntPtr hwnd, IntPtr data);
     [DllImport("user32.dll")]
     private static extern bool EnumWindows(EnumWindowProc callback, IntPtr data);
     [DllImport("user32.dll")]
     private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);
-    public static IntPtr FindWindowForProcess(int processId) {
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetClassName(IntPtr hwnd, StringBuilder name, int capacity);
+    [DllImport("user32.dll")]
+    private static extern bool IsWindowVisible(IntPtr hwnd);
+    private static string ClassOf(IntPtr hwnd) {
+        StringBuilder name = new StringBuilder(256);
+        return GetClassName(hwnd, name, name.Capacity) > 0 ? name.ToString() : "";
+    }
+    // A process can also own console and IME windows, so match the class the
+    // example registers. Visibility is not required: the window may be created
+    // before it is shown, or launched hidden.
+    public static IntPtr FindWindowForProcess(int processId, string windowClass) {
         IntPtr result = IntPtr.Zero;
         EnumWindows(delegate(IntPtr hwnd, IntPtr data) {
             uint pid;
             GetWindowThreadProcessId(hwnd, out pid);
-            if (pid != processId) return true;
+            if (pid != processId || !String.Equals(ClassOf(hwnd), windowClass, StringComparison.Ordinal)) return true;
             result = hwnd;
             return false;
         }, IntPtr.Zero);
         return result;
+    }
+    public static string[] DescribeWindowsForProcess(int processId) {
+        List<string> windows = new List<string>();
+        EnumWindows(delegate(IntPtr hwnd, IntPtr data) {
+            uint pid;
+            GetWindowThreadProcessId(hwnd, out pid);
+            if (pid == processId) {
+                windows.Add(String.Format("0x{0:x} class='{1}' visible={2}", hwnd.ToInt64(), ClassOf(hwnd), IsWindowVisible(hwnd)));
+            }
+            return true;
+        }, IntPtr.Zero);
+        return windows.ToArray();
     }
     [DllImport("user32.dll")]
     public static extern bool PostMessage(IntPtr hwnd, uint msg, UIntPtr wparam, IntPtr lparam);
@@ -36,12 +63,13 @@ function Assert-Example($Condition, [string]$Message) {
     if (-not $Condition) { throw $Message }
 }
 
-function Wait-Example([scriptblock]$Predicate, [string]$Message) {
+function Wait-Example([scriptblock]$Predicate, [string]$Message, [scriptblock]$Diagnostics) {
     $deadline = [DateTime]::UtcNow.AddSeconds(5)
     do {
         if (& $Predicate) { return }
         Start-Sleep -Milliseconds 25
     } while ([DateTime]::UtcNow -lt $deadline)
+    if ($Diagnostics) { $Message = "$Message`n$((& $Diagnostics) -join "`n")" }
     throw "Timed out: $Message"
 }
 
@@ -51,9 +79,15 @@ $root = $null
 try {
     Wait-Example {
         $process.Refresh()
-        -not $process.HasExited -and [AccessKitExampleTestNative]::FindWindowForProcess($process.Id) -ne [IntPtr]::Zero
-    } 'native window creation'
-    $hwnd = [AccessKitExampleTestNative]::FindWindowForProcess($process.Id)
+        -not $process.HasExited -and [AccessKitExampleTestNative]::FindWindowForProcess($process.Id, $WindowClass) -ne [IntPtr]::Zero
+    } "native window of class '$WindowClass'" {
+        $process.Refresh()
+        if ($process.HasExited) { return "Example exited with $($process.ExitCode) before creating its window." }
+        $windows = @([AccessKitExampleTestNative]::DescribeWindowsForProcess($process.Id))
+        if ($windows.Count -eq 0) { return "Process $($process.Id) owns no top-level windows." }
+        @("Top-level windows of process $($process.Id):") + $windows
+    }
+    $hwnd = [AccessKitExampleTestNative]::FindWindowForProcess($process.Id, $WindowClass)
     $root = [System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
     $descendants = [System.Windows.Automation.TreeScope]::Descendants
     $buttonCondition = New-Object System.Windows.Automation.PropertyCondition(
