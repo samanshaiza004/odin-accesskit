@@ -8,14 +8,14 @@ It owns no application model, semantic diff engine, event loop or window.
 The Odin API uses typed IDs, strings and slices with explicit ownership.
 Public `accesskit_*` declarations expose the bound C ABI directly. Named
 constants cover every role, action and byte-sized schema enum in the pinned
-header. The raw C declarations are intentionally partial: 57 of 497 functions
+header. The raw C declarations are intentionally partial: 74 of 496 functions
 in the pinned header are declared. That count is not a weighted feature-coverage
 measure; see [api-coverage.json](api-coverage.json) for the exact list.
 
 The `accesskit_c` collection identifies the exact native-library directory;
 this avoids ambient linker searches and supports paths containing spaces.
 
-Binding v0.1.0 targets **AccessKit C 0.23.1**. The upstream library and header
+Binding v0.2.0 targets **AccessKit C 0.23.1**. The upstream library and header
 are downloaded together and verified with SHA-256. Rust is not required to
 consume the prebuilt static libraries. Odin's API remains experimental.
 
@@ -117,7 +117,7 @@ Windows and macOS. Shared builds must fail to start until the shared library
 is beside them or on their rpath, which shows it is found at load time. Native examples demonstrate
 activation, update submission, action callbacks, focus and destruction without
 Alicorn or SDL. Automated smoke is not a screen-reader compatibility claim.
-See the [extraction validation record](docs/validation.md) for completed and
+See the [validation record](docs/validation.md) for completed and
 pending checks.
 
 ## Contracts

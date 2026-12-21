@@ -1,4 +1,27 @@
-# Validation — v0.1.0, 2026-10-30
+# Validation
+
+## v0.2.0, 2026-12-21
+
+The [release notes](https://github.com/samanshaiza004/odin-accesskit/releases/tag/v0.2.0)
+link the CI run for the released commit.
+
+| Target | Automated coverage | Linkage |
+| --- | --- | --- |
+| Windows x64 | C/Odin ABI checks, 12 binding tests, external consumer, native Win32 smoke, and UI Automation patterns (three runs per linkage) | Static and shared |
+| macOS arm64 and x64 | C/Odin ABI checks, 12 binding tests, external consumer, AppKit host build and contract smoke | Static and shared |
+| Linux x64 | C/Odin ABI checks, 12 binding tests, and external consumer; no native AT-SPI adapter | Static |
+
+New since v0.1.0: every action payload accessor is compared with C-constructed
+payloads, scroll properties round-trip and clear independently, and a failed
+snapshot copy is checked for borrowed pointers. Shared builds must fail to
+start until the shared library is where the loader looks for it.
+
+Not validated: Narrator, NVDA or VoiceOver speech, native macOS adapter
+activation, and anything against AccessKit C 0.24.0. Scroll position and paging
+do not reach assistive technology through the desktop adapters; see
+[platforms](platforms.md#scrolling).
+
+## v0.1.0, 2026-10-30
 
 Validated release revision: [`9077671`](https://github.com/samanshaiza004/odin-accesskit/commit/907767158628a8f1959835152699a0cf6aad3566).
 The [release-tag GitHub Actions run](https://github.com/samanshaiza004/odin-accesskit/actions/runs/41091327316)
