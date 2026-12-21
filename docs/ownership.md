@@ -21,3 +21,9 @@ copies supported payloads into an explicit allocator and always frees the C
 request, including allocation failure. Destroy the snapshot after use. Queued
 platform events must be raised once, which delivers and frees them and clears
 the wrapper. Destroy adapters before destroying their native windows.
+
+Read a payload with the `action_request_*` accessors, for example
+`action_request_text_selection(owned)`. They accept a borrowed view or an owned
+snapshot and return `ok=false` when the request carries a different payload or
+none. Text from `action_request_text_value` lives only as long as the request
+or snapshot it came from.

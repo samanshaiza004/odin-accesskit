@@ -55,6 +55,12 @@ ABI_ASSERT(optional_text_selection_flag_offset,
 ABI_ASSERT(optional_text_selection_value_offset,
            offsetof(accesskit_opt_text_selection, value) == 8);
 
+ABI_ASSERT(point_size, sizeof(accesskit_point) == 16);
+ABI_ASSERT(point_x_offset, offsetof(accesskit_point, x) == 0);
+ABI_ASSERT(point_y_offset, offsetof(accesskit_point, y) == 8);
+ABI_ASSERT(optional_double_size, sizeof(accesskit_opt_double) == 16);
+ABI_ASSERT(optional_double_flag_offset, offsetof(accesskit_opt_double, has_value) == 0);
+ABI_ASSERT(optional_double_value_offset, offsetof(accesskit_opt_double, value) == 8);
 ABI_ASSERT(tree_id_size, sizeof(accesskit_tree_id) == 16);
 ABI_ASSERT(action_request_size, sizeof(accesskit_action_request) == 80);
 ABI_ASSERT(action_request_alignment, _Alignof(accesskit_action_request) == 8);

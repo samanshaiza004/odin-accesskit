@@ -22,6 +22,20 @@ window alive until adapter destruction. AccessKit uses top-left/y-down
 coordinates; the host must follow its adapter coordinate contract and keep
 bounds consistent when display scale changes.
 
+## Scrolling
+
+`node_set_scroll_x`, `node_set_scroll_y` and their minimum and maximum store
+values on the node, but the Windows, macOS and Linux adapters in AccessKit C
+0.23.1 (and 0.24.0) never read them. In particular, Windows has no UI
+Automation Scroll pattern. Setting them is correct and costs little, but a
+desktop screen reader will not report scroll position because of it.
+
+The scroll request those adapters do send is `ACTION_SCROLL_INTO_VIEW`, for
+nodes that advertise it. Text ranges may add a scroll hint. The Linux adapter
+can also send `ACTION_SCROLL_TO_POINT`. Handle these first.
+
+## Native lifetimes
+
 macOS `macos_add_focus_forwarder_to_window_class` installs permanent methods
 on an NSWindow subclass. AccessKit must remain loaded for the process lifetime.
 Static linkage provides that lifetime, as does linking the shared dylib at

@@ -57,6 +57,24 @@ foreign accesskit {
 	accesskit_node_set_max_numeric_value :: proc "c" (node: rawptr, value: f64) ---
 	accesskit_node_set_numeric_value_step :: proc "c" (node: rawptr, value: f64) ---
 	accesskit_node_set_numeric_value_jump :: proc "c" (node: rawptr, value: f64) ---
+	accesskit_node_scroll_x :: proc "c" (node: rawptr) -> Optional_F64_ABI ---
+	accesskit_node_set_scroll_x :: proc "c" (node: rawptr, value: f64) ---
+	accesskit_node_clear_scroll_x :: proc "c" (node: rawptr) ---
+	accesskit_node_scroll_x_min :: proc "c" (node: rawptr) -> Optional_F64_ABI ---
+	accesskit_node_set_scroll_x_min :: proc "c" (node: rawptr, value: f64) ---
+	accesskit_node_clear_scroll_x_min :: proc "c" (node: rawptr) ---
+	accesskit_node_scroll_x_max :: proc "c" (node: rawptr) -> Optional_F64_ABI ---
+	accesskit_node_set_scroll_x_max :: proc "c" (node: rawptr, value: f64) ---
+	accesskit_node_clear_scroll_x_max :: proc "c" (node: rawptr) ---
+	accesskit_node_scroll_y :: proc "c" (node: rawptr) -> Optional_F64_ABI ---
+	accesskit_node_set_scroll_y :: proc "c" (node: rawptr, value: f64) ---
+	accesskit_node_clear_scroll_y :: proc "c" (node: rawptr) ---
+	accesskit_node_scroll_y_min :: proc "c" (node: rawptr) -> Optional_F64_ABI ---
+	accesskit_node_set_scroll_y_min :: proc "c" (node: rawptr, value: f64) ---
+	accesskit_node_clear_scroll_y_min :: proc "c" (node: rawptr) ---
+	accesskit_node_scroll_y_max :: proc "c" (node: rawptr) -> Optional_F64_ABI ---
+	accesskit_node_set_scroll_y_max :: proc "c" (node: rawptr, value: f64) ---
+	accesskit_node_clear_scroll_y_max :: proc "c" (node: rawptr) ---
 	accesskit_node_set_selected :: proc "c" (node: rawptr, selected: bool) ---
 	accesskit_node_set_expanded :: proc "c" (node: rawptr, expanded: bool) ---
 	accesskit_string_free :: proc "c" (value: cstring) ---
@@ -333,6 +351,19 @@ Text_Selection :: struct {
 	focus: Text_Position,
 }
 
+// Point mirrors accesskit_point. The C API uses it for both a scroll target
+// and a scroll offset.
+Point :: struct {
+	x, y: f64,
+}
+
+// Optional_F64_ABI mirrors accesskit_opt_double.
+Optional_F64_ABI :: struct {
+	has_value: bool,
+	padding: [7]u8,
+	value: f64,
+}
+
 // Action_Request_ABI mirrors accesskit_action_request from AccessKit 0.23.1.
 Action_Request_ABI :: struct {
 	action: u8,
@@ -352,6 +383,9 @@ Action_Request_ABI :: struct {
 #assert(size_of(Action_Request_ABI) == 80)
 #assert(size_of(Text_Position) == 16)
 #assert(size_of(Text_Selection) == 32)
+#assert(size_of(Point) == 16)
+#assert(size_of(Optional_F64_ABI) == 16)
+#assert(offset_of(Optional_F64_ABI, value) == 8)
 
 // Action_Request owns a C request transferred by AccessKit. Do not copy it.
 Action_Request :: struct {
@@ -483,6 +517,77 @@ owned_action_request_destroy :: proc(request: ^Owned_Action_Request) {
 	if request == nil { return }
 	if request.text_value != "" { delete(request.text_value, request.allocator) }
 	request^ = {}
+}
+
+// The action_request_* payload accessors below accept a borrowed request or an
+// owned snapshot. Each returns ok=false unless the request carries that exact
+// payload, so callers never interpret Action_Data_ABI words themselves. None
+// of them allocate.
+
+action_request_custom_action :: proc(request: $R) -> (value: i32, ok: bool)
+	where R == Borrowed_Action_Request || R == Owned_Action_Request {
+	if !request.has_data || request.data_tag != ACTION_DATA_CUSTOM_ACTION { return }
+	return request.custom_action, true
+}
+
+// action_request_text_value returns text with the lifetime of its source: the
+// C request for a borrowed view, or the snapshot for an owned one.
+action_request_text_value :: proc(request: $R) -> (value: string, ok: bool)
+	where R == Borrowed_Action_Request || R == Owned_Action_Request {
+	if !request.has_data || request.data_tag != ACTION_DATA_VALUE { return }
+	return string(request.text_value), true
+}
+
+action_request_numeric_value :: proc(request: $R) -> (value: f64, ok: bool)
+	where R == Borrowed_Action_Request || R == Owned_Action_Request {
+	if !request.has_data || request.data_tag != ACTION_DATA_NUMERIC_VALUE { return }
+	return request.numeric_value, true
+}
+
+// action_request_scroll_unit accompanies the directional scroll actions. An
+// unknown unit byte is rejected.
+action_request_scroll_unit :: proc(request: $R) -> (value: Scroll_Unit, ok: bool)
+	where R == Borrowed_Action_Request || R == Owned_Action_Request {
+	if !request.has_data || request.data_tag != ACTION_DATA_SCROLL_UNIT { return }
+	// The union arm is one byte; C leaves the rest of the word unspecified.
+	value = Scroll_Unit(u8(request.payload.value[0]))
+	if value > SCROLL_UNIT_PAGE { return {}, false }
+	return value, true
+}
+
+// action_request_scroll_hint optionally accompanies ACTION_SCROLL_INTO_VIEW.
+// An unknown hint byte is rejected.
+action_request_scroll_hint :: proc(request: $R) -> (value: Scroll_Hint, ok: bool)
+	where R == Borrowed_Action_Request || R == Owned_Action_Request {
+	if !request.has_data || request.data_tag != ACTION_DATA_SCROLL_HINT { return }
+	value = Scroll_Hint(u8(request.payload.value[0]))
+	if value > SCROLL_HINT_RIGHT_EDGE { return {}, false }
+	return value, true
+}
+
+// action_request_scroll_target is the ACTION_SCROLL_TO_POINT destination.
+action_request_scroll_target :: proc(request: $R) -> (value: Point, ok: bool)
+	where R == Borrowed_Action_Request || R == Owned_Action_Request {
+	if !request.has_data || request.data_tag != ACTION_DATA_SCROLL_TO_POINT { return }
+	return action_data_point(request.payload), true
+}
+
+// action_request_scroll_offset is the ACTION_SET_SCROLL_OFFSET position.
+action_request_scroll_offset :: proc(request: $R) -> (value: Point, ok: bool)
+	where R == Borrowed_Action_Request || R == Owned_Action_Request {
+	if !request.has_data || request.data_tag != ACTION_DATA_SET_SCROLL_OFFSET { return }
+	return action_data_point(request.payload), true
+}
+
+action_request_text_selection :: proc(request: $R) -> (value: Text_Selection, ok: bool)
+	where R == Borrowed_Action_Request || R == Owned_Action_Request {
+	if !request.has_data || request.data_tag != ACTION_DATA_SET_TEXT_SELECTION { return }
+	return transmute(Text_Selection)request.payload.value, true
+}
+
+@(private)
+action_data_point :: proc(data: Action_Data_ABI) -> Point {
+	return {transmute(f64)data.value[0], transmute(f64)data.value[1]}
 }
 
 when ODIN_OS == .Windows {
@@ -766,6 +871,106 @@ node_set_max_numeric_value :: proc(node: ^Node, value: f64) {
 node_set_numeric_value_step :: proc(node: ^Node, value: f64) {
 	if node == nil || node.raw == nil { return }
 	accesskit_node_set_numeric_value_step(node.raw, value)
+}
+
+// Scroll position and range, in the node's own scroll coordinates. An axis is
+// absent until set; clear one that no longer scrolls. In AccessKit C 0.23.1 the
+// Windows, macOS and Linux adapters do not expose these to assistive
+// technology; see docs/platforms.md.
+node_scroll_x :: proc(node: ^Node) -> (value: f64, ok: bool) {
+	if node == nil || node.raw == nil { return }
+	result := accesskit_node_scroll_x(node.raw)
+	return result.value if result.has_value else 0, result.has_value
+}
+
+node_set_scroll_x :: proc(node: ^Node, value: f64) {
+	if node == nil || node.raw == nil { return }
+	accesskit_node_set_scroll_x(node.raw, value)
+}
+
+node_clear_scroll_x :: proc(node: ^Node) {
+	if node == nil || node.raw == nil { return }
+	accesskit_node_clear_scroll_x(node.raw)
+}
+
+node_scroll_x_min :: proc(node: ^Node) -> (value: f64, ok: bool) {
+	if node == nil || node.raw == nil { return }
+	result := accesskit_node_scroll_x_min(node.raw)
+	return result.value if result.has_value else 0, result.has_value
+}
+
+node_set_scroll_x_min :: proc(node: ^Node, value: f64) {
+	if node == nil || node.raw == nil { return }
+	accesskit_node_set_scroll_x_min(node.raw, value)
+}
+
+node_clear_scroll_x_min :: proc(node: ^Node) {
+	if node == nil || node.raw == nil { return }
+	accesskit_node_clear_scroll_x_min(node.raw)
+}
+
+node_scroll_x_max :: proc(node: ^Node) -> (value: f64, ok: bool) {
+	if node == nil || node.raw == nil { return }
+	result := accesskit_node_scroll_x_max(node.raw)
+	return result.value if result.has_value else 0, result.has_value
+}
+
+node_set_scroll_x_max :: proc(node: ^Node, value: f64) {
+	if node == nil || node.raw == nil { return }
+	accesskit_node_set_scroll_x_max(node.raw, value)
+}
+
+node_clear_scroll_x_max :: proc(node: ^Node) {
+	if node == nil || node.raw == nil { return }
+	accesskit_node_clear_scroll_x_max(node.raw)
+}
+
+node_scroll_y :: proc(node: ^Node) -> (value: f64, ok: bool) {
+	if node == nil || node.raw == nil { return }
+	result := accesskit_node_scroll_y(node.raw)
+	return result.value if result.has_value else 0, result.has_value
+}
+
+node_set_scroll_y :: proc(node: ^Node, value: f64) {
+	if node == nil || node.raw == nil { return }
+	accesskit_node_set_scroll_y(node.raw, value)
+}
+
+node_clear_scroll_y :: proc(node: ^Node) {
+	if node == nil || node.raw == nil { return }
+	accesskit_node_clear_scroll_y(node.raw)
+}
+
+node_scroll_y_min :: proc(node: ^Node) -> (value: f64, ok: bool) {
+	if node == nil || node.raw == nil { return }
+	result := accesskit_node_scroll_y_min(node.raw)
+	return result.value if result.has_value else 0, result.has_value
+}
+
+node_set_scroll_y_min :: proc(node: ^Node, value: f64) {
+	if node == nil || node.raw == nil { return }
+	accesskit_node_set_scroll_y_min(node.raw, value)
+}
+
+node_clear_scroll_y_min :: proc(node: ^Node) {
+	if node == nil || node.raw == nil { return }
+	accesskit_node_clear_scroll_y_min(node.raw)
+}
+
+node_scroll_y_max :: proc(node: ^Node) -> (value: f64, ok: bool) {
+	if node == nil || node.raw == nil { return }
+	result := accesskit_node_scroll_y_max(node.raw)
+	return result.value if result.has_value else 0, result.has_value
+}
+
+node_set_scroll_y_max :: proc(node: ^Node, value: f64) {
+	if node == nil || node.raw == nil { return }
+	accesskit_node_set_scroll_y_max(node.raw, value)
+}
+
+node_clear_scroll_y_max :: proc(node: ^Node) {
+	if node == nil || node.raw == nil { return }
+	accesskit_node_clear_scroll_y_max(node.raw)
 }
 
 node_set_selected :: proc(node: ^Node, selected: bool) {

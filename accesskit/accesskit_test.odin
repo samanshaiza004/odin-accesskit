@@ -298,3 +298,116 @@ test_all_action_payloads_constructed_by_c_are_preserved :: proc(t: ^testing.T) {
         owned_action_request_destroy(&owned)
     }
 }
+
+// expect_only_payload checks every accessor against one C-constructed payload:
+// the matching accessor returns the C value and all others refuse it.
+expect_only_payload :: proc(t: ^testing.T, request: $R, tag: Action_Data_Tag) {
+	custom, custom_ok := action_request_custom_action(request)
+	text, text_ok := action_request_text_value(request)
+	number, number_ok := action_request_numeric_value(request)
+	unit, unit_ok := action_request_scroll_unit(request)
+	hint, hint_ok := action_request_scroll_hint(request)
+	target, target_ok := action_request_scroll_target(request)
+	offset, offset_ok := action_request_scroll_offset(request)
+	selection, selection_ok := action_request_text_selection(request)
+
+	testing.expect_value(t, custom_ok, tag == ACTION_DATA_CUSTOM_ACTION)
+	testing.expect_value(t, text_ok, tag == ACTION_DATA_VALUE)
+	testing.expect_value(t, number_ok, tag == ACTION_DATA_NUMERIC_VALUE)
+	testing.expect_value(t, unit_ok, tag == ACTION_DATA_SCROLL_UNIT)
+	testing.expect_value(t, hint_ok, tag == ACTION_DATA_SCROLL_HINT)
+	testing.expect_value(t, target_ok, tag == ACTION_DATA_SCROLL_TO_POINT)
+	testing.expect_value(t, offset_ok, tag == ACTION_DATA_SET_SCROLL_OFFSET)
+	testing.expect_value(t, selection_ok, tag == ACTION_DATA_SET_TEXT_SELECTION)
+
+	testing.expect_value(t, custom, custom_ok ? i32(-7) : 0)
+	testing.expect_value(t, text, text_ok ? "copied text" : "")
+	testing.expect_value(t, number, number_ok ? -6.25 : 0)
+	testing.expect_value(t, unit, unit_ok ? SCROLL_UNIT_PAGE : Scroll_Unit(0))
+	testing.expect_value(t, hint, hint_ok ? SCROLL_HINT_BOTTOM_RIGHT : Scroll_Hint(0))
+	testing.expect_value(t, target, target_ok ? Point{12.5, -3.25} : Point{})
+	testing.expect_value(t, offset, offset_ok ? Point{12.5, -3.25} : Point{})
+	testing.expect_value(t, selection, selection_ok ? Text_Selection{{7, 2}, {9, 4}} : Text_Selection{})
+}
+
+@(test)
+test_typed_payload_accessors_match_c_payloads :: proc(t: ^testing.T) {
+	for tag in c.int(0)..<8 {
+		abi := Action_Request_ABI{action = u8(ACTION_SET_VALUE), target_node = 42,
+			data = Optional_Action_Data_ABI{has_value = true, value = accesskit_abi_action_data_make(tag)}}
+		request := Action_Request{raw = &abi}
+		view, view_ok := action_request_borrow(&request)
+		testing.expect(t, view_ok)
+		expect_only_payload(t, view, Action_Data_Tag(tag))
+		owned, owned_ok := action_request_copy(view, context.allocator)
+		testing.expect(t, owned_ok)
+		defer owned_action_request_destroy(&owned)
+		expect_only_payload(t, owned, Action_Data_Tag(tag))
+	}
+	// Tag 0 is a real payload, so a request without data must match nothing.
+	NO_PAYLOAD :: Action_Data_Tag(-1)
+	expect_only_payload(t, Borrowed_Action_Request{}, NO_PAYLOAD)
+	expect_only_payload(t, Owned_Action_Request{}, NO_PAYLOAD)
+}
+
+@(test)
+test_scroll_enum_accessors_read_one_byte_and_reject_unknown_values :: proc(t: ^testing.T) {
+	UNSPECIFIED :: u64(0xdead_beef_cafe_ba00)
+	view := Borrowed_Action_Request{has_data = true, data_tag = ACTION_DATA_SCROLL_HINT}
+	view.payload.value[0] = UNSPECIFIED | u64(SCROLL_HINT_RIGHT_EDGE)
+	hint, hint_ok := action_request_scroll_hint(view)
+	testing.expect(t, hint_ok && hint == SCROLL_HINT_RIGHT_EDGE)
+	view.payload.value[0] = u64(SCROLL_HINT_RIGHT_EDGE)+1
+	_, hint_ok = action_request_scroll_hint(view)
+	testing.expect(t, !hint_ok)
+
+	view.data_tag = ACTION_DATA_SCROLL_UNIT
+	view.payload.value[0] = UNSPECIFIED | u64(SCROLL_UNIT_PAGE)
+	unit, unit_ok := action_request_scroll_unit(view)
+	testing.expect(t, unit_ok && unit == SCROLL_UNIT_PAGE)
+	view.payload.value[0] = u64(SCROLL_UNIT_PAGE)+1
+	_, unit_ok = action_request_scroll_unit(view)
+	testing.expect(t, !unit_ok)
+}
+
+@(test)
+test_scroll_properties_round_trip_and_clear_independently :: proc(t: ^testing.T) {
+	Property :: struct {
+		get: proc(node: ^Node) -> (f64, bool),
+		set: proc(node: ^Node, value: f64),
+		clear: proc(node: ^Node),
+	}
+	properties := [?]Property{
+		{node_scroll_x, node_set_scroll_x, node_clear_scroll_x},
+		{node_scroll_x_min, node_set_scroll_x_min, node_clear_scroll_x_min},
+		{node_scroll_x_max, node_set_scroll_x_max, node_clear_scroll_x_max},
+		{node_scroll_y, node_set_scroll_y, node_clear_scroll_y},
+		{node_scroll_y_min, node_set_scroll_y_min, node_clear_scroll_y_min},
+		{node_scroll_y_max, node_set_scroll_y_max, node_clear_scroll_y_max},
+	}
+	node, node_ok := node_create(ROLE_SCROLL_VIEW)
+	testing.expect(t, node_ok)
+	defer node_destroy(&node)
+	for property in properties {
+		_, present := property.get(&node)
+		testing.expect(t, !present, "a new node has no scroll properties")
+	}
+	// Distinct values catch a wrapper bound to the wrong property.
+	for property, i in properties { property.set(&node, f64(i)*10.5-4) }
+	for property, i in properties {
+		value, present := property.get(&node)
+		testing.expect(t, present && value == f64(i)*10.5-4)
+	}
+	for cleared, i in properties {
+		cleared.clear(&node)
+		for property, j in properties {
+			_, present := property.get(&node)
+			testing.expect_value(t, present, j > i)
+		}
+	}
+	empty: Node
+	node_set_scroll_x(&empty, 1)
+	node_clear_scroll_x(&empty)
+	_, present := node_scroll_x(&empty)
+	testing.expect(t, !present, "a destroyed or empty node is ignored")
+}

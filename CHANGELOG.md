@@ -19,6 +19,16 @@
   instead of the process's first top-level window, which could be a console
   or IME window. On timeout it lists the process's windows. `check.ps1` runs
   it three times per linkage (`-UiaRuns`).
+- Add typed action payload accessors, `action_request_custom_action`,
+  `_text_value`, `_numeric_value`, `_scroll_unit`, `_scroll_hint`,
+  `_scroll_target`, `_scroll_offset` and `_text_selection`. They take a
+  borrowed view or an owned snapshot, check the payload tag and do not
+  allocate. `Action_Data_ABI` is unchanged.
+- Add get, set and clear procedures for `scroll_x`, `scroll_y` and their
+  minimum and maximum. The desktop adapters do not expose these yet; see
+  `docs/platforms.md`.
+- Record an AccessKit C 0.24.0 comparison in `docs/accesskit-0.24.md`. The pin
+  stays at 0.23.1.
 
 ## 0.1.0 — 2026-10-30
 
